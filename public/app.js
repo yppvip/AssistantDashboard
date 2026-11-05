@@ -1,4 +1,4 @@
-import { dayKey, recentDays, quotaTitle, remainingPercent, resetLabel } from './presentation.js';
+import { recentDays, quotaTitle, remainingPercent, resetLabel, sessionStatus } from './presentation.js';
 const $ = id => document.getElementById(id);
 const text = (tag, value, className) => { const el = document.createElement(tag); el.textContent = value; if (className) el.className = className; return el; };
 const number = value => value == null ? '—' : Number(value).toLocaleString('zh-CN');
@@ -6,6 +6,32 @@ const compact = value => value >= 1e6 ? `${(value / 1e6).toFixed(2)}M` : value >
 const formatDate = seconds => seconds ? new Date(seconds * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '未知';
 let snapshot = null;
 let range = 7;
+function rollingNumber(element, previous, next) {
+  const value = number(next);
+  const accessible = text('span', value, 'sr-only');
+  const visual = text('span', '', 'rolling-number');
+  visual.setAttribute('aria-hidden', 'true');
+  if (previous == null || next == null || previous === next || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    visual.textContent = value;
+  } else {
+    const before = number(previous).padStart(value.length, ' ').slice(-value.length);
+    Array.from(value).forEach((digit, index) => {
+      if (digit === before[index] || !/\d/.test(digit)) { visual.append(text('span', digit)); return; }
+      const cell = text('span', '', 'number-cell');
+      const reel = text('span', '', 'number-reel');
+      reel.append(text('span', before[index]), text('span', digit));
+      cell.append(reel); visual.append(cell);
+    });
+  }
+  element.replaceChildren(accessible, visual);
+}
+function paintStatus(element, status, disconnected = false) {
+  const view = sessionStatus(status, disconnected);
+  element.className = `session-status status-${view.tone}`;
+  const lamp = text('span', '', 'status-lamp');
+  lamp.setAttribute('aria-hidden', 'true');
+  element.replaceChildren(lamp, text('span', view.label));
+}
 function windowCard(item, fallback) {
   const card = text('article', '', 'card');
   const remaining = remainingPercent(item?.usedPercent);
@@ -34,10 +60,6 @@ function svgNode(tag, attributes, value) {
 function renderUsage() {
   const days = recentDays(snapshot?.usage?.dailyUsageBuckets, range);
   const known = days.filter(day => day.tokens != null);
-  const today = days[days.length - 1];
-  $('today').textContent = today.tokens == null ? '—' : compact(today.tokens);
-  $('today').title = today.tokens == null ? '今日数据暂不可用' : number(today.tokens) + ' Token';
-  $('today-date').textContent = today.date.replaceAll('-', '.');
   $('range-summary').textContent = `${range === 7 ? '近 7 天' : '近 30 天'} · 每日消耗${known.length < range ? ` · ${known.length}/${range} 天有记录` : ''}`;
   $('daily-rows').replaceChildren(...days.slice().reverse().map(day => { const row = text('tr', ''); row.append(text('td', day.date), text('td', day.tokens == null ? '暂无记录' : number(day.tokens))); return row; }));
   $('chart-selection').textContent = known.length ? '每日 Token · 选择数据点查看数值' : '等待每日用量数据';
@@ -80,36 +102,79 @@ function renderUsage() {
   host.append(svg);
 }
 function render(data) {
+  const previous = snapshot;
   snapshot = data;
+  rollingNumber($('today'), previous?.startedAt === data.startedAt ? previous?.capturedTokens : null, data.capturedTokens ?? 0);
+  $('today').title = `${number(data.capturedTokens ?? 0)} Token`;
+  $('today-date').textContent = `开始于 ${formatDate(data.startedAt / 1000)}`;
   const windows = [data.limits?.primary, data.limits?.secondary].filter(Boolean);
   const standard = [300, 10080].map(minutes => windowCard(windows.find(item => item.windowDurationMins === minutes), quotaTitle(minutes)));
   const extra = windows.filter(item => ![300, 10080].includes(item.windowDurationMins)).map(item => windowCard(item));
   $('limits').replaceChildren(...standard, ...extra);
   renderUsage();
   const threads = $('threads'); threads.replaceChildren();
-  $('thread-summary').textContent = data.threadsAvailable ? `最近更新的 ${data.threads.length} 个会话` : '会话暂不可用';
-  if (!data.threadsAvailable || !data.threads.length) threads.append(text('p', data.threadsAvailable ? '没有可显示的会话' : '会话数据暂不可用', 'card muted'));
+  $('thread-summary').textContent = data.threadsAvailable ? '最近活动的三个会话' : '会话暂不可用';
+  if (!data.threadsAvailable || !data.threads.length) {
+    const card = text('article', '', 'card session-card');
+    const status = text('p', ''); status.dataset.threadStatus = '';
+    paintStatus(status, { type: 'idle' }, !data.threadsAvailable || Boolean(data.warning));
+    card.append(text('h3', data.threadsAvailable ? '暂无会话' : '会话数据暂不可用'), status);
+    threads.append(card);
+  }
   data.threads.forEach(thread => {
-    const card = text('article', '', 'card');
-    const top = text('div', '', 'thread-top');
-    const states = { active: '活动中', idle: '空闲', notLoaded: '状态未知', systemError: '状态异常' };
-    top.append(text('span', thread.modelProvider || 'Codex', 'small-badge'), text('span', states[thread.status?.type] || '状态未知', 'tag'));
-    card.append(top, text('h3', thread.name || '未命名会话'), text('p', `更新于 ${formatDate(thread.updatedAt)}`, 'hint')); threads.append(card);
+    const card = text('article', '', 'card session-card');
+    const tokens = text('p', '', 'thread-tokens');
+    rollingNumber(tokens, previous?.threads.find(item => item.id === thread.id)?.totalTokens, thread.totalTokens);
+    tokens.append(text('span', 'Token', 'metric-unit'));
+    const status = text('p', '');
+    status.dataset.threadStatus = thread.id;
+    paintStatus(status, thread.status, Boolean(data.warning));
+    card.append(text('h3', thread.name || '未命名会话'), tokens, text('p', '会话累计', 'muted'), status); threads.append(card);
   });
-  $('more').textContent = data.hasMoreThreads ? '当前显示最近 50 个会话，还有更多历史会话。' : '未加载的会话暂无法确认运行状态。';
-  $('status').textContent = `${new Date(data.updatedAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })} 更新`;
-  $('connection-dot').className = 'dot connected';
+  $('more').textContent = '会话累计来自最近捕获的用量记录；没有读到的值显示为 —。';
+  $('connection').hidden = !data.warning;
+  $('status').textContent = data.warning ? '账号数据读取失败，保留上次结果' : '';
+  $('connection-dot').className = data.warning ? 'dot failed' : 'dot connected';
 }
-async function refresh() {
-  $('refresh').disabled = true; $('refresh').textContent = '读取中…';
-  try { const response = await fetch('/api/overview'); if (!response.ok) { const data = await response.json(); throw new Error(data.error || '读取失败'); } render(await response.json()); }
-  catch (error) { $('status').textContent = `连接失败：${error.message}${snapshot ? '。已有数据可能已过期' : ''}`; $('connection-dot').className = 'dot failed'; }
-  finally { $('refresh').disabled = false; $('refresh').textContent = '刷新数据'; }
+let refreshing = false;
+let refreshTimer;
+async function refresh(force = false) {
+  if (refreshing) return;
+  refreshing = true;
+  clearTimeout(refreshTimer);
+  $('refresh').disabled = true; $('refresh').setAttribute('aria-busy', 'true');
+  try { const response = await fetch(force ? '/api/overview?refresh=1' : '/api/overview'); if (!response.ok) { const data = await response.json(); throw new Error(data.error || '读取失败'); } render(await response.json()); }
+  catch (error) {
+    $('connection').hidden = false;
+    $('status').textContent = `连接失败：${error.message}${snapshot ? '。已有数据可能已过期' : ''}`;
+    $('connection-dot').className = 'dot failed';
+    if (!snapshot) {
+      const card = text('article', '', 'card session-card');
+      const status = text('p', ''); status.dataset.threadStatus = '';
+      paintStatus(status, null, true);
+      card.append(text('h3', '会话数据暂不可用'), status);
+      $('threads').replaceChildren(card);
+    }
+    document.querySelectorAll('[data-thread-status]').forEach(element => paintStatus(element, null, true));
+  }
+  finally { refreshing = false; $('refresh').disabled = false; $('refresh').setAttribute('aria-busy', 'false'); if (!document.hidden) refreshTimer = setTimeout(refresh, 10000); }
 }
 let theme = 'light'; try { theme = localStorage.getItem('theme') || 'light'; } catch {}
-function setTheme(value) { theme = value; document.documentElement.dataset.theme = value; $('theme').textContent = value === 'light' ? '切换深色' : '切换浅色'; try { localStorage.setItem('theme', value); } catch {} }
+function setTheme(value) {
+  theme = value === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = theme;
+  const button = $('theme');
+  const label = theme === 'light' ? '切换深色' : '切换浅色';
+  button.setAttribute('aria-label', label); button.setAttribute('title', label); button.setAttribute('aria-pressed', String(theme === 'dark'));
+  const icon = svgNode('svg', { viewBox: '0 0 24 24', width: 20, height: 20, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+  if (theme === 'light') icon.append(svgNode('circle', { cx: 12, cy: 12, r: 4 }), svgNode('path', { d: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5' }));
+  else icon.append(svgNode('path', { d: 'M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z' }));
+  button.replaceChildren(icon);
+  try { localStorage.setItem('theme', theme); } catch {}
+}
 $('theme').addEventListener('click', () => setTheme(theme === 'light' ? 'dark' : 'light'));
-$('refresh').addEventListener('click', refresh);
+$('refresh').addEventListener('click', () => refresh(true));
 document.querySelectorAll('[data-days]').forEach(button => button.addEventListener('click', () => { range = Number(button.dataset.days); document.querySelectorAll('[data-days]').forEach(item => item.setAttribute('aria-pressed', String(item === button))); renderUsage(); }));
 setTheme(theme); refresh();
 window.addEventListener('resize', () => { if (snapshot) renderUsage(); });
+document.addEventListener('visibilitychange', () => { clearTimeout(refreshTimer); if (!document.hidden) refresh(); });

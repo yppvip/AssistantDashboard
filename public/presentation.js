@@ -19,6 +19,19 @@ export function quotaTitle(minutes) {
 export function remainingPercent(used) {
   return typeof used === 'number' && Number.isFinite(used) ? Math.max(0, Math.min(100, 100 - used)) : null;
 }
+export function sessionStatus(status, disconnected = false) {
+  if (disconnected) return { tone: 'error', label: '连接异常' };
+  if (status?.type === 'systemError') return { tone: 'error', label: '状态异常' };
+  if (status?.type === 'active' && status.activeFlags?.includes('waitingOnApproval')) return { tone: 'error', label: '等待审批' };
+  if (status?.type === 'active' && status.activeFlags?.includes('waitingOnUserInput')) return { tone: 'error', label: '等待人工操作' };
+  const states = {
+    active: { tone: 'running', label: '执行中' },
+    completed: { tone: 'complete', label: '执行完毕' },
+    interrupted: { tone: 'error', label: '已中断' },
+    idle: { tone: 'idle', label: '无任务' },
+  };
+  return states[status?.type] || { tone: 'idle', label: '状态未知' };
+}
 export function resetLabel(seconds, now = new Date()) {
   if (!Number.isFinite(seconds) || seconds <= 0) return { time: '重置时间未知', relative: '' };
   const date = new Date(seconds * 1000);

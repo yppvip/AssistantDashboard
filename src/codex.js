@@ -35,6 +35,7 @@ export async function readCodex(command) {
     }
     function send(message) { child.stdin.write(JSON.stringify(message) + '\n'); }
     child.on('error', () => finish(new Error('无法启动 Codex App Server')));
+    child.stdin.on('error', () => finish(new Error('Codex App Server 通道已关闭')));
     child.on('exit', () => finish(new Error('Codex App Server 已退出')));
     createInterface({ input: child.stdout }).on('line', line => {
       let message;
@@ -44,7 +45,7 @@ export async function readCodex(command) {
         send({ method: 'initialized' });
         send({ id: 2, method: 'account/rateLimits/read' });
         send({ id: 3, method: 'account/usage/read' });
-        send({ id: 4, method: 'thread/list', params: { limit: 50, sortKey: 'updated_at' } });
+        send({ id: 4, method: 'thread/list', params: { limit: 50, sortKey: 'updated_at', sourceKinds: ['cli', 'vscode', 'appServer'] } });
       } else if (message.id >= 2 && message.id <= 4) {
         responses[message.id] = message.error ? null : message.result;
         if (Object.keys(responses).length === 3) finish();
