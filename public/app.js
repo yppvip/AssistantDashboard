@@ -1,4 +1,4 @@
-import { recentDays, quotaTitle, remainingPercent, resetLabel, sessionStatus } from './presentation.js';
+import { recentDays, quotaTitle, remainingPercent, resetLabel, sessionStatus, contextUsage, resetCardSummary } from './presentation.js';
 const $ = id => document.getElementById(id);
 const text = (tag, value, className) => { const el = document.createElement(tag); el.textContent = value; if (className) el.className = className; return el; };
 const number = value => value == null ? '—' : Number(value).toLocaleString('zh-CN');
@@ -111,6 +111,7 @@ function render(data) {
   const standard = [300, 10080].map(minutes => windowCard(windows.find(item => item.windowDurationMins === minutes), quotaTitle(minutes)));
   const extra = windows.filter(item => ![300, 10080].includes(item.windowDurationMins)).map(item => windowCard(item));
   $('limits').replaceChildren(...standard, ...extra);
+  renderResetCards(data.resetCards);
   renderUsage();
   const threads = $('threads'); threads.replaceChildren();
   $('thread-summary').textContent = data.threadsAvailable ? '最近活动的三个会话' : '会话暂不可用';
@@ -129,12 +130,46 @@ function render(data) {
     const status = text('p', '');
     status.dataset.threadStatus = thread.id;
     paintStatus(status, thread.status, Boolean(data.warning));
-    card.append(text('h3', thread.name || '未命名会话'), tokens, text('p', '会话累计', 'muted'), status); threads.append(card);
+    const heading = text('div', '', 'task-heading');
+    heading.append(text('h3', thread.name || '未命名会话'), status);
+    const context = contextUsage(thread.contextTokens, thread.contextLimit);
+    const values = text('div', '', 'context-values');
+    values.append(text('span', number(context.used), 'context-used'), text('span', `/ ${number(context.limit)}`, 'context-limit'), text('span', 'Token', 'metric-unit'));
+    const labels = text('div', '', 'context-labels');
+    labels.append(text('span', '已占上下文 / 允许上下文'), text('span', context.percent == null ? '待获取' : `${Number(context.percent.toFixed(1))}%`));
+    const bar = text('div', '', 'bar context-bar');
+    if (context.percent != null) {
+      const fill = text('div', '', 'fill'); fill.style.width = `${Math.min(100, context.percent)}%`; bar.append(fill);
+      bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', '上下文占用');
+      bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-valuenow', String(Math.min(100, context.percent)));
+      if (context.percent >= 80) card.classList.add('low-quota');
+    }
+    const cumulative = text('div', '', 'task-footer'); cumulative.append(text('span', '会话累计', 'muted'), tokens);
+    card.append(heading, values, labels, bar, cumulative); threads.append(card);
   });
-  $('more').textContent = '会话累计来自最近捕获的用量记录；没有读到的值显示为 —。';
+  $('more').textContent = '上下文为最近请求的输入 Token，可能随压缩降低；会话累计单独统计。未读取到的数据以 — 显示。';
   $('connection').hidden = !data.warning;
   $('status').textContent = data.warning ? '账号数据读取失败，保留上次结果' : '';
   $('connection-dot').className = data.warning ? 'dot failed' : 'dot connected';
+}
+function renderResetCards(cards) {
+  const view = resetCardSummary(cards);
+  $('reset-count').textContent = number(view.available);
+  $('reset-summary').textContent = view.available == null ? '重置卡数据暂不可用' : `官方可用数量 · 已返回 ${view.cards.length} 张卡片明细`;
+  const host = $('reset-cards'); host.replaceChildren();
+  if (!view.cards.length) {
+    const empty = text('div', '', 'reset-empty');
+    const title = view.available == null ? '暂未获取重置卡' : view.available === 0 ? '暂无可用重置卡' : '逐卡有效期暂不可用';
+    empty.append(text('span', '↺', 'empty-symbol'), text('p', title), text('p', view.available == null ? '等待官方接口返回数量与有效期' : view.available > 0 ? '官方已返回数量，尚未返回卡片明细' : '有可用卡片时将在这里显示有效期', 'muted'));
+    host.append(empty); return;
+  }
+  view.cards.forEach((card, index) => {
+    const row = text('article', '', `reset-row${card.expired ? ' expired' : ''}`);
+    const heading = text('div', '', 'reset-row-heading');
+    heading.append(text('h3', `${String(index + 1).padStart(2, '0')} · ${card.name}`), text('span', card.expired ? '已过期' : card.status === 'available' ? '可用' : '状态未知', 'card-state'));
+    row.append(heading, text('p', card.expiresAt == null ? '过期时间未知' : `${formatDate(card.expiresAt / 1000)} 到期`, 'muted'));
+    host.append(row);
+  });
 }
 let refreshing = false;
 let refreshTimer;
@@ -149,6 +184,7 @@ async function refresh(force = false) {
     $('status').textContent = `连接失败：${error.message}${snapshot ? '。已有数据可能已过期' : ''}`;
     $('connection-dot').className = 'dot failed';
     if (!snapshot) {
+      renderResetCards(null);
       const card = text('article', '', 'card session-card');
       const status = text('p', ''); status.dataset.threadStatus = '';
       paintStatus(status, null, true);

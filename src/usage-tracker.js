@@ -45,6 +45,13 @@ export class UsageTracker {
         try { record = JSON.parse(line); } catch { continue; }
         if (record.type !== 'event_msg') continue;
         const payload = record.payload;
+        if (payload?.type === 'token_count' && payload.info) {
+          // Last request input is the latest observed context, not lifetime usage.
+          const used = payload.info.last_token_usage?.input_tokens;
+          const limit = payload.info.model_context_window;
+          session.contextTokens = Number.isSafeInteger(used) && used >= 0 ? used : null;
+          session.contextLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : null;
+        }
         const total = payload?.type === 'token_count' ? payload.info?.total_token_usage?.total_tokens : null;
         if (Number.isSafeInteger(total) && total >= 0) {
           if (!reset && session.totalTokens != null) {
@@ -71,7 +78,7 @@ export class UsageTracker {
       const session = this.sessions.get(id);
       const needsAttention = status?.type === 'systemError' || status?.activeFlags?.some(flag => ['waitingOnApproval', 'waitingOnUserInput'].includes(flag));
       const currentStatus = needsAttention ? status : session?.state ? { type: session.state } : status;
-      return { id, name, status: currentStatus, totalTokens: session?.totalTokens ?? null, activityAt: Math.max(session?.activityAt || 0, (updatedAt || 0) * 1000) };
+      return { id, name, status: currentStatus, totalTokens: session?.totalTokens ?? null, contextTokens: session?.contextTokens ?? null, contextLimit: session?.contextLimit ?? null, activityAt: Math.max(session?.activityAt || 0, (updatedAt || 0) * 1000) };
     }).sort((a, b) => b.activityAt - a.activityAt).slice(0, 3);
   }
 }

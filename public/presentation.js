@@ -19,6 +19,23 @@ export function quotaTitle(minutes) {
 export function remainingPercent(used) {
   return typeof used === 'number' && Number.isFinite(used) ? Math.max(0, Math.min(100, 100 - used)) : null;
 }
+export function contextUsage(used, limit) {
+  const validUsed = Number.isSafeInteger(used) && used >= 0;
+  const validLimit = Number.isSafeInteger(limit) && limit > 0;
+  return {
+    used: validUsed ? used : null,
+    limit: validLimit ? limit : null,
+    percent: validUsed && validLimit ? used / limit * 100 : null,
+  };
+}
+export function resetCardSummary(source, now = Date.now()) {
+  if (!source || !Number.isSafeInteger(source.availableCount) || source.availableCount < 0) return { available: null, cards: [], detailsKnown: false };
+  const rows = (Array.isArray(source.cards) ? source.cards : []).map((card, index) => {
+    const expiresAt = Number.isSafeInteger(card.expiresAt) && card.expiresAt > 0 ? card.expiresAt : null;
+    return { name: typeof card.name === 'string' && card.name ? card.name : `重置卡 ${index + 1}`, expiresAt, expired: expiresAt != null && expiresAt <= now, status: card.status };
+  }).sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity));
+  return { available: source.availableCount, cards: rows, detailsKnown: Array.isArray(source.cards) };
+}
 export function sessionStatus(status, disconnected = false) {
   if (disconnected) return { tone: 'error', label: '连接异常' };
   if (status?.type === 'systemError') return { tone: 'error', label: '状态异常' };

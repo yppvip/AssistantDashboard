@@ -1,6 +1,18 @@
 import { readCodex } from './codex.js';
 import { UsageTracker } from './usage-tracker.js';
 
+export function resetCardsFrom(source) {
+  if (!source || !Number.isSafeInteger(source.availableCount) || source.availableCount < 0) return null;
+  return {
+    availableCount: source.availableCount,
+    cards: Array.isArray(source.credits) ? source.credits.map(card => ({
+      name: typeof card.title === 'string' && card.title ? card.title : '额度重置卡',
+      expiresAt: Number.isSafeInteger(card.expiresAt) && card.expiresAt > 0 && card.expiresAt <= 8640000000000 ? card.expiresAt * 1000 : null,
+      status: typeof card.status === 'string' ? card.status : null,
+    })) : null,
+  };
+}
+
 export class Collector {
   constructor(read = readCodex, tracker = new UsageTracker()) {
     this.read = read;
@@ -37,6 +49,7 @@ export class Collector {
       sampledAt: this.sampledAt,
       limits: this.data[2]?.rateLimits || null,
       usage: this.data[3] || null,
+      resetCards: resetCardsFrom(this.data[2]?.rateLimitResetCredits),
       threads: this.tracker.overview(this.threads),
       threadsAvailable: this.data[4] != null,
       capturedTokens: this.tracker.capturedTokens,

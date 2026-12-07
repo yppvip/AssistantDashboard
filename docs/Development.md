@@ -49,13 +49,23 @@
 
 ## 展示与存储契约
 
+### 工作台上下文与重置卡
+
+设计来源：[Stitch 工作台项目](https://stitch.withgoogle.com/projects/14429504651359336635)，屏幕 `2cc5e4d3bb51445f95aa923df89f18e8`。采用顶部三项概览、左侧任务列表、右侧重置卡和底部趋势的结构；以原生 CSS/JS 实现，保留现有真实数据和交互，不依赖设计稿中的示例数值或外部字体/CDN。
+
+任务返回 `contextTokens` 和 `contextLimit`：分别读取 `event_msg.token_count.info.last_token_usage.input_tokens` 和 `info.model_context_window`。前者是最近一次请求的输入上下文观测值，可能因压缩下降，并非当前精确实时上下文；不额外累加 cached_input_tokens 或 output_tokens。缺失显示 `—`，不使用会话累计替代。占用超过 80% 使用提示色，进度条上限为 100%，文本保留实际比例。
+
+`resetCards` 来源为现有 `account/rateLimits/read` 响应中的 `rateLimitResetCredits`，无需读取凭据或增加私有 HTTP 接口。转换为 `{ availableCount, cards }`，每项仅含 `name`、`expiresAt`、`status`；来源 expiresAt 为 Unix 秒，API 统一转换为毫秒。数量以官方 availableCount 为准，不能按明细行数推算，因为官方可能限制返回条数。null 表示尚无数据；cards 为 null 表示仅数量已知，[] 表示已获取但没有明细；有效期缺失单独标注未知。按有效期排序，显示完整北京时间；过期行明确标注，不擅自改写官方可用数量。概览采集失败时沿用既有 warning 提示和上次快照。
+
+接口依据：[Codex App Server](https://learn.chatgpt.com/docs/app-server) 的 Rate limits / Earned rate-limit resets。本面板只读取信息，不提供兑换操作。
+
 额度按 `windowDurationMins` 识别：300 分钟为 5 小时，10080 分钟为周；其他窗口显示实际时长。剩余百分比为 `100 - usedPercent` 并限制在 0–100，缺失显示未知。重置时间使用 Asia/Shanghai，显示今天/明天/日期及小时分钟，已过重置时刻提示等待刷新。
 
 趋势以官方 `dailyUsageBuckets` 为唯一来源，按日期键选择今天及之前的 7/30 天。缺失日期为 null，曲线断开；真实零值保留为零。不从会话日志重建日桶，也不将账号数据与本次运行用量相加。来源日桶的时间边界不能仅靠日期字符串重算，因此不承诺官方日桶已按北京时间重新结算。
 
 浏览器每 10 秒读取快照，用完成后再安排下次请求的方式避免重叠，页面隐藏时暂停、重新可见时立即刷新；后端采集继续运行。主题按钮以太阳表示当前浅色、月亮表示当前深色，可访问标签表示切换目标，选择保存在 localStorage。默认浅色。趋势使用 SVG，提供表格替代；没有数据库、Redis、MQTT 或历史持久化，30 天仅为展示范围。
 
-会话卡片垂直展示名称、累计 Token、状态。数值按会话 id 与上一份快照匹配，只在数据变化时以 480ms 的 CSS transform 播放逐位滚动；首次加载、数值缺失和减少动态效果模式直接显示最终值。本次启动计数在服务重启后直接显示新值。动画层对辅助技术隐藏，另提供完整文本值。
+任务卡片顶部展示名称与状态，主体展示最近请求的上下文用量、允许长度与进度，底部展示独立的会话累计 Token。累计数值按会话 id 与上一份快照匹配，只在数据变化时以 480ms 的 CSS transform 播放逐位滚动；首次加载、数值缺失和减少动态效果模式直接显示最终值。本次启动计数在服务重启后直接显示新值。动画层对辅助技术隐藏，另提供完整文本值。
 
 本次启动 Token 使用相同的滚动数字组件。顶部主题与刷新均为 44px 图标按钮，刷新时保留图标并标记 aria-busy；正常连接不显示更新时间或刷新频率文字，异常时显示错误提示，自动刷新逻辑继续运行。
 

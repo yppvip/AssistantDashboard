@@ -56,3 +56,25 @@ test('official intervention and error states take priority over local completion
   assert.deepEqual(tracker.overview([{ id: 'a', status }])[0].status, status);
   assert.equal(tracker.overview([{ id: 'a', status: { type: 'systemError' } }])[0].status.type, 'systemError');
 });
+
+test('reads latest input context and model limit without treating lifetime usage as context', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dashboard-context-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'sessions'));
+  const path = join(root, 'sessions', 'context.jsonl');
+  const line = (input, limit) => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: 900000 }, last_token_usage: { input_tokens: input, cached_input_tokens: input / 2, output_tokens: 400 }, model_context_window: limit } } }) + '\n';
+  await writeFile(path, line(48000, 258400));
+  const tracker = new UsageTracker(root);
+  const threads = [{ id: 'context', path }];
+  await tracker.sample(threads);
+  assert.equal(tracker.overview(threads)[0].contextTokens, 48000);
+  assert.equal(tracker.overview(threads)[0].contextLimit, 258400);
+  assert.equal(tracker.overview(threads)[0].totalTokens, 900000);
+  await appendFile(path, line(12000, 258400));
+  await tracker.sample(threads);
+  assert.equal(tracker.overview(threads)[0].contextTokens, 12000);
+  await appendFile(path, line(null, null));
+  await tracker.sample(threads);
+  assert.equal(tracker.overview(threads)[0].contextTokens, null);
+  assert.equal(tracker.overview(threads)[0].contextLimit, null);
+});
