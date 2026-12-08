@@ -49,6 +49,19 @@ export function sessionStatus(status, disconnected = false) {
   };
   return states[status?.type] || { tone: 'idle', label: '状态未知' };
 }
+export function taskDuration(thread, now = Date.now()) {
+  const state = thread.status?.type;
+  const running = state === 'active';
+  const ended = state === 'completed' || state === 'interrupted';
+  const label = running ? '已运行' : state === 'interrupted' ? '中断前耗时' : ended ? '总耗时' : '耗时';
+  const start = thread.taskStartedAt;
+  const end = running ? now : thread.taskEndedAt;
+  if ((!running && !ended) || !Number.isFinite(start) || !Number.isFinite(end) || end < start) return { label, value: '—', seconds: null };
+  const seconds = Math.floor((end - start) / 1000);
+  const pad = value => String(value).padStart(2, '0');
+  const value = seconds < 3600 ? `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}` : `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+  return { label, value, seconds };
+}
 export function resetLabel(seconds, now = new Date()) {
   if (!Number.isFinite(seconds) || seconds <= 0) return { time: '重置时间未知', relative: '' };
   const date = new Date(seconds * 1000);

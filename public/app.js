@@ -1,4 +1,4 @@
-import { recentDays, quotaTitle, remainingPercent, resetLabel, sessionStatus, contextUsage, resetCardSummary } from './presentation.js';
+import { recentDays, quotaTitle, remainingPercent, resetLabel, sessionStatus, contextUsage, resetCardSummary, taskDuration } from './presentation.js';
 const $ = id => document.getElementById(id);
 const text = (tag, value, className) => { const el = document.createElement(tag); el.textContent = value; if (className) el.className = className; return el; };
 const number = value => value == null ? '—' : Number(value).toLocaleString('zh-CN');
@@ -6,6 +6,20 @@ const compact = value => value >= 1e6 ? `${(value / 1e6).toFixed(2)}M` : value >
 const formatDate = seconds => seconds ? new Date(seconds * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '未知';
 let snapshot = null;
 let range = 7;
+let timingStale = false;
+function updateTaskTimers() {
+  if (!snapshot) return;
+  document.querySelectorAll('[data-task-timing]').forEach(element => {
+    const thread = snapshot.threads.find(item => item.id === element.dataset.taskTiming);
+    if (!thread) return;
+    const view = taskDuration(thread, timingStale ? snapshot.sampledAt : Date.now());
+    element.querySelector('.task-timing-label').textContent = `${view.label}${timingStale && thread.status?.type === 'active' ? '（截至采样）' : ''}`;
+    const timer = element.querySelector('time');
+    timer.textContent = view.value;
+    if (view.seconds == null) { timer.removeAttribute('datetime'); element.title = '未读取到完整的任务起止时间'; }
+    else { timer.setAttribute('datetime', `PT${view.seconds}S`); element.title = '本次任务耗时 · 分:秒，超过一小时显示时:分:秒'; }
+  });
+}
 function rollingNumber(element, previous, next) {
   const value = number(next);
   const accessible = text('span', value, 'sr-only');
@@ -104,6 +118,7 @@ function renderUsage() {
 function render(data) {
   const previous = snapshot;
   snapshot = data;
+  timingStale = Boolean(data.warning);
   rollingNumber($('today'), previous?.startedAt === data.startedAt ? previous?.capturedTokens : null, data.capturedTokens ?? 0);
   $('today').title = `${number(data.capturedTokens ?? 0)} Token`;
   $('today-date').textContent = `开始于 ${formatDate(data.startedAt / 1000)}`;
@@ -132,6 +147,11 @@ function render(data) {
     paintStatus(status, thread.status, Boolean(data.warning));
     const heading = text('div', '', 'task-heading');
     heading.append(text('h3', thread.name || '未命名会话'), status);
+    const timing = text('p', '', 'task-timing');
+    timing.dataset.taskTiming = thread.id;
+    const clock = svgNode('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'aria-hidden': 'true' });
+    clock.append(svgNode('circle', { cx: 12, cy: 12, r: 9 }), svgNode('path', { d: 'M12 7v5l3 2' }));
+    timing.append(clock, text('span', '', 'task-timing-label'), text('time', '', 'task-timing-value'));
     const context = contextUsage(thread.contextTokens, thread.contextLimit);
     const values = text('div', '', 'context-values');
     values.append(text('span', number(context.used), 'context-used'), text('span', `/ ${number(context.limit)}`, 'context-limit'), text('span', 'Token', 'metric-unit'));
@@ -145,8 +165,9 @@ function render(data) {
       if (context.percent >= 80) card.classList.add('low-quota');
     }
     const cumulative = text('div', '', 'task-footer'); cumulative.append(text('span', '会话累计', 'muted'), tokens);
-    card.append(heading, values, labels, bar, cumulative); threads.append(card);
+    card.append(heading, timing, values, labels, bar, cumulative); threads.append(card);
   });
+  updateTaskTimers();
   $('more').textContent = '上下文为最近请求的输入 Token，可能随压缩降低；会话累计单独统计。未读取到的数据以 — 显示。';
   $('connection').hidden = !data.warning;
   $('status').textContent = data.warning ? '账号数据读取失败，保留上次结果' : '';
@@ -180,6 +201,8 @@ async function refresh(force = false) {
   $('refresh').disabled = true; $('refresh').setAttribute('aria-busy', 'true');
   try { const response = await fetch(force ? '/api/overview?refresh=1' : '/api/overview'); if (!response.ok) { const data = await response.json(); throw new Error(data.error || '读取失败'); } render(await response.json()); }
   catch (error) {
+    timingStale = true;
+    updateTaskTimers();
     $('connection').hidden = false;
     $('status').textContent = `连接失败：${error.message}${snapshot ? '。已有数据可能已过期' : ''}`;
     $('connection-dot').className = 'dot failed';
@@ -212,5 +235,6 @@ $('theme').addEventListener('click', () => setTheme(theme === 'light' ? 'dark' :
 $('refresh').addEventListener('click', () => refresh(true));
 document.querySelectorAll('[data-days]').forEach(button => button.addEventListener('click', () => { range = Number(button.dataset.days); document.querySelectorAll('[data-days]').forEach(item => item.setAttribute('aria-pressed', String(item === button))); renderUsage(); }));
 setTheme(theme); refresh();
+setInterval(() => { if (!document.hidden) updateTaskTimers(); }, 1000);
 window.addEventListener('resize', () => { if (snapshot) renderUsage(); });
 document.addEventListener('visibilitychange', () => { clearTimeout(refreshTimer); if (!document.hidden) refresh(); });

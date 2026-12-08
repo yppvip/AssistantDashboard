@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务计时状态预览</title>
+<link rel="stylesheet" href="../public/style.css">
+<main class="shell">
+  <div class="page-heading"><h1>任务计时状态预览</h1><p class="muted">示例数据，用于检查计时组件；运行中的数字每秒更新。</p></div>
+  <div id="examples" class="threads"></div>
+</main>
+<script type="module">
+import { sessionStatus, taskDuration } from '../public/presentation.js';
+const now = Date.now();
+const examples = [
+  ['执行中', { type: 'active' }, now - 154000, null],
+  ['执行完毕', { type: 'completed' }, now - 78000, now],
+  ['已中断', { type: 'interrupted' }, now - 42000, now],
+  ['等待审批', { type: 'active', activeFlags: ['waitingOnApproval'] }, now - 68000, null],
+  ['等待人工操作', { type: 'active', activeFlags: ['waitingOnUserInput'] }, now - 88000, null],
+  ['无任务', { type: 'idle' }, null, null],
+  ['缺少起始时间', { type: 'completed' }, null, now],
+  ['超过一小时', { type: 'active' }, now - 3661000, null],
+];
+function paint() {
+  document.querySelector('#examples').replaceChildren(...examples.map(([name, status, taskStartedAt, taskEndedAt]) => {
+    const card = document.createElement('article'); card.className = 'card session-card';
+    const heading = document.createElement('div'); heading.className = 'task-heading';
+    const title = document.createElement('h3'); title.textContent = name;
+    const view = sessionStatus(status);
+    const state = document.createElement('p'); state.className = `session-status status-${view.tone}`;
+    const lamp = document.createElement('span'); lamp.className = 'status-lamp'; lamp.setAttribute('aria-hidden', 'true');
+    state.append(lamp, view.label); heading.append(title, state);
+    const timing = document.createElement('p'); timing.className = 'task-timing';
+    const duration = taskDuration({ status, taskStartedAt, taskEndedAt });
+    const label = document.createElement('span'); label.textContent = duration.label; label.className = 'task-timing-label';
+    const value = document.createElement('time'); value.className = 'task-timing-value'; value.textContent = duration.value;
+    timing.append(label, value); card.append(heading, timing); return card;
+  }));
+}
+paint(); setInterval(paint, 1000);
+if (new URLSearchParams(location.search).get('theme') === 'dark') document.documentElement.dataset.theme = 'dark';
+</script>
+</html>

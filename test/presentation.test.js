@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayKey, recentDays, quotaTitle, remainingPercent, resetLabel, sessionStatus, contextUsage, resetCardSummary } from '../public/presentation.js';
+import { dayKey, recentDays, quotaTitle, remainingPercent, resetLabel, sessionStatus, contextUsage, resetCardSummary, taskDuration } from '../public/presentation.js';
 
 test('context is independent of lifetime tokens and preserves unknown limits', () => {
   assert.deepEqual(contextUsage(0, 100), { used: 0, limit: 100, percent: 0 });
@@ -50,4 +50,30 @@ test('status lamps distinguish running, completion, intervention and unknown dat
   assert.equal(sessionStatus({ type: 'active', activeFlags: ['waitingOnApproval'] }).label, '等待审批');
   assert.equal(sessionStatus({ type: 'active', activeFlags: ['waitingOnUserInput'] }).tone, 'error');
   assert.deepEqual(sessionStatus({ type: 'completed' }, true), { tone: 'error', label: '连接异常' });
+});
+
+test('task timers advance while active and freeze at the actual terminal event', () => {
+  const task = { status: { type: 'active' }, taskStartedAt: 1000, taskEndedAt: null };
+  assert.deepEqual(taskDuration(task, 155000), { label: '已运行', value: '02:34', seconds: 154 });
+  assert.equal(taskDuration(task, 156000).value, '02:35');
+  task.status = { type: 'completed' }; task.taskEndedAt = 79000;
+  assert.deepEqual(taskDuration(task, 900000), { label: '总耗时', value: '01:18', seconds: 78 });
+  assert.equal(taskDuration(task, 990000).value, '01:18');
+  task.status.type = 'interrupted';
+  assert.equal(taskDuration(task).label, '中断前耗时');
+  task.status.type = 'active';
+  assert.equal(taskDuration(task, 3662000).value, '01:01:01');
+  task.status.activeFlags = ['waitingOnApproval'];
+  assert.equal(taskDuration(task, 3662000).value, '01:01:01');
+});
+
+test('task timers preserve unknown and invalid timestamps instead of using activity time', () => {
+  for (const task of [
+    { status: { type: 'active' }, activityAt: 1000 },
+    { status: { type: 'completed' }, taskStartedAt: 1000 },
+    { status: { type: 'completed' }, taskStartedAt: 2000, taskEndedAt: 1000 },
+    { status: { type: 'active' }, taskStartedAt: NaN },
+    { status: { type: 'idle' }, taskStartedAt: 1000 },
+  ]) assert.equal(taskDuration(task, 10000).value, '—');
+  assert.equal(taskDuration({ status: { type: 'completed' }, taskStartedAt: 1000, taskEndedAt: 1000 }).value, '00:00');
 });
